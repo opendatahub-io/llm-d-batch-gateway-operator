@@ -64,7 +64,10 @@ spec:
         inferencePoolName: llama-pool
       whisper-large:
         inferencePoolName: whisper-pool
+        provider: whisper-file
     asyncConfig:
+      gcsSignedURLHosts:
+      - storage.googleapis.com
       concurrency: 8
       drainTimeout: 2m
       resultPollTimeout: 30s
@@ -111,12 +114,21 @@ spec:
       #   certKey: tls.crt         # mTLS client cert (needs keyKey)
       #   keyKey: tls.key          # mTLS client key (needs certKey)
       #   insecureSkipVerify: false  # not recommended in production
+      # Both GCS transforms can be enabled. llm-d-async tries requestTransforms in order.
+      # The first transform whose parameters.providers contains the request's metadata.provider handles the request.
+      # Use distinct provider values so each path stays selectable; if the same provider appears in both, the first entry wins.
       # transformConfig:
       #   requestTransforms:
-      #   - name: gcs-whisper
+      #   - name: gcs-uri-whisper
       #     type: gcs_uri_multipart
       #     parameters:
-      #       providers: '["whisper","faster-whisper"]'
+      #       providers: '["whisper-url"]'
+      #   - name: gcs-file-whisper
+      #     type: gcs_file_multipart
+      #     parameters:
+      #       providers: '["whisper-file"]'
+      #       allowedHosts: '["storage.googleapis.com"]'
+      #       maxFileBytes: '104857600' # 100 MiB maximum audio object size
       # modelServerMonitor:
       #   enabled: true
       #   selector:

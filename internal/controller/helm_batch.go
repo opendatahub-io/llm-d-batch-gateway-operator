@@ -262,6 +262,9 @@ func specToBatchHelmValues(gw *batchv1alpha1.LLMBatchGateway, secretName string,
 		asyncDispatch := map[string]any{
 			"resultPollTimeout": gw.Spec.Processor.AsyncConfig.ResultPollTimeout,
 		}
+		if len(gw.Spec.Processor.AsyncConfig.GCSSignedURLHosts) > 0 {
+			asyncDispatch["gcsSignedURLHosts"] = toInterfaceSlice(gw.Spec.Processor.AsyncConfig.GCSSignedURLHosts)
+		}
 		if gw.Spec.Processor.AsyncConfig.SQL != nil {
 			asyncDispatch["transport"] = asyncTransportSQL
 			if mc := gw.Spec.Processor.AsyncConfig.SQL.MaxConnections; mc != nil {
@@ -396,6 +399,7 @@ func asyncModelGatewayToMap(gw *batchv1alpha1.ModelGatewaySpec) map[string]inter
 	setIfNotEmpty(m, "inferenceObjective", gw.InferenceObjective)
 	setIfNotEmpty(m, "requestQueueName", gw.RequestQueueName)
 	setIfNotEmpty(m, "resultQueueName", gw.ResultQueueName)
+	setIfNotEmpty(m, "provider", gw.Provider)
 	return m
 }
 

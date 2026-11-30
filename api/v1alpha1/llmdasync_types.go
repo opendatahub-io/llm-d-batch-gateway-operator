@@ -48,6 +48,15 @@ type AsyncProcessorSpec struct {
 	// +kubebuilder:validation:MaxLength=32
 	ResultPollTimeout string `json:"resultPollTimeout,omitempty"`
 
+	// GCSSignedURLHosts limits the hosts accepted in signed body.gcs_uri HTTPS URLs.
+	// The chart defaults to storage.googleapis.com when this field is omitted.
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[^:/?#]+$`
+	GCSSignedURLHosts []string `json:"gcsSignedURLHosts,omitempty"`
+
 	// Redis configures the Redis message queue backend.
 	Redis *AsyncRedisSpec `json:"redis,omitempty"`
 

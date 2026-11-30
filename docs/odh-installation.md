@@ -170,6 +170,51 @@ With
 Cloud project that will own the bucket, keep `verifyBucketOnStart: true`, and
 grant `storage.buckets.create`.
 
+#### Signed GCS audio media
+
+The audio endpoints are enabled by default. For `/v1/audio/transcriptions` and
+`/v1/audio/translations`, put a signed GCS V4 URL in `body.gcs_uri`. The
+processor checks the URL host, required V4 signature fields and format, and
+expiry. It does not download the object or verify the signature itself. The
+separately deployed llm-d-async `gcs_file_multipart` transform downloads the
+object and sends its bytes to vLLM; GCS verifies the signature during that
+download.
+The default host is `storage.googleapis.com`. This requires an llm-d-async
+image that includes the `gcs_file_multipart` transform. If both GCS transforms
+are configured, llm-d-async tries `requestTransforms` in order and the first
+entry whose `parameters.providers` contains the request’s `metadata.provider`
+handles the request. Use distinct provider values to select between URL
+pass-through and file download; if the same provider appears in both, the
+first entry wins.
+
+```yaml
+spec:
+  processor:
+    modelGateways:
+      whisper:
+        inferencePoolName: whisper-pool
+        provider: whisper-file
+    asyncConfig:
+      gcsSignedURLHosts:
+      - storage.googleapis.com
+      transformConfig:
+        requestTransforms:
+        - name: gcs-media
+          type: gcs_file_multipart
+          parameters:
+            providers: '["whisper-file"]'
+            allowedHosts: '["storage.googleapis.com"]'
+            maxFileBytes: '104857600'
+```
+
+Set `maxFileBytes` to the positive maximum audio size your deployment allows;
+the example uses 100 MiB. Keep `gcsSignedURLHosts` and the transform’s
+`allowedHosts` identical. Set `provider` to an entry in the transform’s
+`providers` list. Use `body.gcs_uri` for the audio input. `body.file` and
+`body.file_base64` are not accepted on these endpoints. Use
+`response_format: json` or `verbose_json`.
+For a virtual-hosted URL, list the exact bucket hostname in both fields.
+
 To cap each shared PostgreSQL pool used by the API server, processor, and GC,
 set `spec.dbClient.postgresql.pool.maxConnections`. A positive value overrides
 `pool_max_conns` in the PostgreSQL URL; each pool uses at least two connections.

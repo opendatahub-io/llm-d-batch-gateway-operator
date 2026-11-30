@@ -1677,6 +1677,39 @@ func TestSpecToHelmValues_AsyncDispatchModels(t *testing.T) {
 	}
 }
 
+func TestSpecToHelmValues_AsyncDispatchGCSFields(t *testing.T) {
+	gw := minimalGateway()
+	gw.Spec.Processor.ModelGateways = map[string]batchv1alpha1.ModelGatewaySpec{
+		"model-a": {
+			InferencePoolName: testAsyncPoolName,
+			Provider:          "whisper",
+		},
+	}
+	gw.Spec.Processor.AsyncConfig = &batchv1alpha1.AsyncProcessorSpec{
+		ResultPollTimeout: "45s",
+		GCSSignedURLHosts: []string{"storage.googleapis.com"},
+	}
+
+	vals := mustSpecToBatchHelmValues(t, gw, testSecretName(gw), testImages())
+	processor := vals["processor"].(map[string]interface{})
+	config := processor["config"].(map[string]interface{})
+	ad, ok := config["asyncDispatch"].(map[string]any)
+	if !ok {
+		t.Fatal("processor.config.asyncDispatch not set")
+	}
+
+	hosts, ok := ad["gcsSignedURLHosts"].([]any)
+	if !ok || len(hosts) != 1 || hosts[0] != "storage.googleapis.com" {
+		t.Fatalf("asyncDispatch.gcsSignedURLHosts = %v, want [storage.googleapis.com]", ad["gcsSignedURLHosts"])
+	}
+
+	models := ad["models"].(map[string]any)
+	model := models["model-a"].(map[string]any)
+	if got := model["provider"]; got != "whisper" {
+		t.Errorf("asyncDispatch.models.model-a.provider = %v, want whisper", got)
+	}
+}
+
 func TestSpecToHelmValues_AsyncDispatchSQLMaxConnections(t *testing.T) {
 	one := int32(1)
 	eight := int32(8)

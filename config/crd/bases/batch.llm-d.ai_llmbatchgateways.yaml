@@ -1007,6 +1007,17 @@ spec:
                           in-flight requests during shutdown (e.g. "2m").
                         pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
                         type: string
+                      gcsSignedURLHosts:
+                        description: |-
+                          GCSSignedURLHosts limits the hosts accepted in signed body.gcs_uri HTTPS URLs.
+                          The chart defaults to storage.googleapis.com when this field is omitted.
+                        items:
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[^:/?#]+$
+                          type: string
+                        maxItems: 32
+                        type: array
                       imagePullPolicy:
                         description: ImagePullPolicy overrides the image pull policy
                           for the async-processor container.
@@ -1584,9 +1595,10 @@ spec:
                         maxLength: 253
                         type: string
                         x-kubernetes-validations:
-                        - message: tenantMetadataKey must not be traceparent or tracestate
+                        - message: tenantMetadataKey must not be traceparent, tracestate,
+                            or provider
                           rule: self.lowerAscii() != 'traceparent' && self.lowerAscii()
-                            != 'tracestate'
+                            != 'tracestate' && self.lowerAscii() != 'provider'
                     type: object
                   dispatchMode:
                     description: |-
@@ -1623,6 +1635,11 @@ spec:
                         inferencePoolName:
                           description: InferencePoolName identifies the async dispatch
                             pool for this model.
+                          maxLength: 253
+                          type: string
+                        provider:
+                          description: Provider is sent as async request metadata
+                            so llm-d-async can select request transform such as gcs_file_multipart.
                           maxLength: 253
                           type: string
                         requestQueueName:

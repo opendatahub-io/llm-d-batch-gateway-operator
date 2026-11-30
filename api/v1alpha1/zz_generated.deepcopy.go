@@ -178,6 +178,11 @@ func (in *AsyncProcessorSpec) DeepCopyInto(out *AsyncProcessorSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.GCSSignedURLHosts != nil {
+		in, out := &in.GCSSignedURLHosts, &out.GCSSignedURLHosts
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.Redis != nil {
 		in, out := &in.Redis, &out.Redis
 		*out = new(AsyncRedisSpec)

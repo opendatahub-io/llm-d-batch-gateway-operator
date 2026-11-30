@@ -469,6 +469,11 @@ type ModelGatewaySpec struct {
 	// Set together with requestQueueName.
 	// +kubebuilder:validation:MaxLength=253
 	ResultQueueName string `json:"resultQueueName,omitempty"`
+
+	// Provider is sent as async request metadata so llm-d-async can select request transform such as gcs_file_multipart.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	Provider string `json:"provider,omitempty"`
 }
 
 // AIMDConfig holds parameters for Additive Increase / Multiplicative Decrease
@@ -588,7 +593,7 @@ type ProcessorConfigSpec struct {
 	// (redis-quota, sql-quota) can tell tenants apart. Use "userid" to match
 	// their default attribute. Empty omits it.
 	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:XValidation:rule="self.lowerAscii() != 'traceparent' && self.lowerAscii() != 'tracestate'",message="tenantMetadataKey must not be traceparent or tracestate"
+	// +kubebuilder:validation:XValidation:rule="self.lowerAscii() != 'traceparent' && self.lowerAscii() != 'tracestate' && self.lowerAscii() != 'provider'",message="tenantMetadataKey must not be traceparent, tracestate, or provider"
 	TenantMetadataKey string `json:"tenantMetadataKey,omitempty"`
 
 	// EnablePprof enables the Go pprof profiling HTTP endpoints.

@@ -1046,13 +1046,13 @@ func TestLLMBatchGatewayTenantMetadataKeyValidation(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = k8sClient.Delete(ctx, gw) })
 
-	for _, key := range []string{"traceparent", "tracestate", "TraceParent"} {
+	for _, key := range []string{"traceparent", "tracestate", "TraceParent", "provider", "Provider"} {
 		gw.Spec.Processor.Config.TenantMetadataKey = key
 		err := k8sClient.Update(ctx, gw)
 		if !apierrors.IsInvalid(err) {
 			t.Fatalf("Update() with tenantMetadataKey %q error = %v, want Invalid", key, err)
 		}
-		if !strings.Contains(err.Error(), "tenantMetadataKey must not be traceparent or tracestate") {
+		if !strings.Contains(err.Error(), "tenantMetadataKey must not be traceparent, tracestate, or provider") {
 			t.Errorf("Update() with tenantMetadataKey %q error = %v, want reserved-key message", key, err)
 		}
 	}
@@ -1061,6 +1061,26 @@ func TestLLMBatchGatewayTenantMetadataKeyValidation(t *testing.T) {
 	if err := k8sClient.Update(ctx, gw); err != nil {
 		t.Fatalf("Update() with tenantMetadataKey userid: %v", err)
 	}
+}
+
+func TestLLMBatchGatewayGCSSignedURLHostsValidation(t *testing.T) {
+	ctx := context.Background()
+
+	invalid := newTestGateway("test-gcs-signed-url-hosts-invalid")
+	invalid.Spec.Processor.AsyncConfig.GCSSignedURLHosts = []string{"https://storage.googleapis.com"}
+	err := k8sClient.Create(ctx, invalid)
+	if !apierrors.IsInvalid(err) {
+		t.Fatalf("Create() with URL host error = %v, want Invalid", err)
+	}
+
+	valid := newTestGateway("test-gcs-signed-url-hosts-valid")
+	valid.Spec.Processor.AsyncConfig.GCSSignedURLHosts = []string{"storage.googleapis.com"}
+	if err := k8sClient.Create(ctx, valid); err != nil {
+		t.Fatalf("Create() with hostname error = %v, want nil", err)
+	}
+	t.Cleanup(func() {
+		_ = k8sClient.Delete(ctx, valid)
+	})
 }
 
 func TestLLMBatchGatewayPostgreSQLPoolMaxConnectionsValidation(t *testing.T) {
