@@ -12,6 +12,7 @@ import (
 // controller always deploys the async-processor Deployment alongside the
 // core components.
 // +kubebuilder:validation:XValidation:rule="!(has(self.redis) && has(self.sql))",message="asyncConfig.redis and asyncConfig.sql are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!has(self.prometheusAuth) || (has(self.prometheusURL) && self.prometheusURL.lowerAscii().startsWith('https://'))",message="prometheusURL must use https:// when prometheusAuth is set"
 type AsyncProcessorSpec struct {
 	// Replicas is reserved for the future desired number of async-processor pods.
 	// It is currently ignored: the upstream llm-d-async chart hardcodes replicas to 1.
@@ -75,6 +76,13 @@ type AsyncProcessorSpec struct {
 	// PrometheusCacheTTL is the cache duration for Prometheus query results (e.g. "30s").
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$`
 	PrometheusCacheTTL string `json:"prometheusCacheTTL,omitempty"`
+
+	// PrometheusAuth authenticates gate metrics queries to a Prometheus API
+	// that requires it, such as OpenShift's Thanos Querier. Off when omitted.
+	// Setting it, even empty ({}), turns authentication on and requires an
+	// https:// prometheusURL.
+	// +optional
+	PrometheusAuth *AsyncPrometheusAuthSpec `json:"prometheusAuth,omitempty"`
 
 	// TLS configures TLS for connections to inference gateways.
 	TLS *AsyncTLSSpec `json:"tls,omitempty"`
@@ -284,4 +292,31 @@ type AsyncWorkerPool struct {
 
 	// GateParams provides parameters for the gating mechanism.
 	GateParams map[string]string `json:"gateParams,omitempty"`
+}
+
+// AsyncPrometheusAuthSpec configures how the async-processor authenticates to
+// the Prometheus API at prometheusURL. Both fields are paths inside the
+// async-processor container and default to its service account mount:
+// /var/run/secrets/kubernetes.io/serviceaccount/token and
+// /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt (OpenShift's
+// service CA). The operator does not mount other files, so set a path only
+// for a file the container already has.
+//
+// To query OpenShift's cluster monitoring, set prometheusURL to
+// https://thanos-querier.openshift-monitoring.svc:9091, set prometheusAuth: {},
+// and grant the async-processor service account the cluster-monitoring-view
+// ClusterRole. The operator does not create that cluster-wide binding.
+type AsyncPrometheusAuthSpec struct {
+	// BearerTokenFile is the path to a file holding the bearer token sent with
+	// every Prometheus query. It is re-read on each request, so rotated tokens apply.
+	// Defaults to /var/run/secrets/kubernetes.io/serviceaccount/token.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=4096
+	BearerTokenFile string `json:"bearerTokenFile,omitempty"`
+
+	// CACertFile is the path to a PEM CA bundle used to verify the Prometheus server.
+	// Defaults to /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=4096
+	CACertFile string `json:"caCertFile,omitempty"`
 }

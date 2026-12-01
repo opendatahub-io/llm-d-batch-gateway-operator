@@ -10,6 +10,11 @@ import (
 )
 
 const (
+	// The async processor's service account mount: its token, and OpenShift's
+	// service CA, which signs the in-cluster monitoring endpoints.
+	defaultPrometheusBearerTokenFile = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	defaultPrometheusCACertFile      = "/var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt"
+
 	asyncQueuePrefix    = "llm-d-async:"
 	asyncTransportRedis = "redis-sortedset"
 	asyncTransportSQL   = "sql"
@@ -74,6 +79,9 @@ func specToAsyncHelmValues(gw *batchv1alpha1.LLMBatchGateway, secretName string,
 
 	setIfNotEmpty(ap, "prometheusURL", ac.PrometheusURL)
 	setIfNotEmpty(ap, "prometheusCacheTTL", ac.PrometheusCacheTTL)
+	if ac.PrometheusAuth != nil {
+		ap["prometheusAuth"] = prometheusAuthValues(ac.PrometheusAuth)
+	}
 
 	gatewayURL := ""
 	if ac.InferenceGateway != nil {
@@ -345,4 +353,17 @@ func defaultAsyncQueues(gw *batchv1alpha1.LLMBatchGateway) []batchv1alpha1.Async
 		queues = append(queues, batchv1alpha1.AsyncQueueConfig{Name: name})
 	}
 	return queues
+}
+
+// prometheusAuthValues renders prometheusAuth, filling unset paths with the
+// service account mount. Only called when prometheusAuth is set: it is off by
+// default, and an omitted block sends no token.
+func prometheusAuthValues(auth *batchv1alpha1.AsyncPrometheusAuthSpec) map[string]any {
+	values := map[string]any{
+		"bearerTokenFile": defaultPrometheusBearerTokenFile,
+		"caCertFile":      defaultPrometheusCACertFile,
+	}
+	setIfNotEmpty(values, "bearerTokenFile", auth.BearerTokenFile)
+	setIfNotEmpty(values, "caCertFile", auth.CACertFile)
+	return values
 }

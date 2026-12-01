@@ -2,6 +2,7 @@ package controller
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	batchv1alpha1 "github.com/opendatahub-io/llm-d-batch-gateway-operator/api/v1alpha1"
@@ -299,6 +300,41 @@ func TestSpecToAsyncHelmValues_TLS(t *testing.T) {
 	}
 }
 
+func TestSpecToAsyncHelmValues_PrometheusAuth(t *testing.T) {
+	const token = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	const serviceCA = "/var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt"
+	authOf := func(spec *batchv1alpha1.AsyncPrometheusAuthSpec) (map[string]any, bool) {
+		gw := minimalAsyncGateway()
+		gw.Spec.Processor.AsyncConfig.PrometheusAuth = spec
+		auth, ok := specToAsyncHelmValues(gw, testSecretName(gw), testImages())["ap"].(map[string]any)["prometheusAuth"].(map[string]any)
+		return auth, ok
+	}
+
+	// Off by default: no block, no token.
+	if auth, ok := authOf(nil); ok {
+		t.Errorf("ap.prometheusAuth = %v without spec.processor.asyncConfig.prometheusAuth, want unset", auth)
+	}
+
+	// An empty block turns authentication on with the service account mount.
+	auth, ok := authOf(&batchv1alpha1.AsyncPrometheusAuthSpec{})
+	if !ok {
+		t.Fatal("ap.prometheusAuth not set for prometheusAuth: {}")
+	}
+	if auth["bearerTokenFile"] != token || auth["caCertFile"] != serviceCA {
+		t.Errorf("ap.prometheusAuth = %v, want the service account token and service CA", auth)
+	}
+
+	// A set path overrides only its own default.
+	auth, _ = authOf(&batchv1alpha1.AsyncPrometheusAuthSpec{CACertFile: "/etc/tls/ca.crt"})
+	if auth["caCertFile"] != "/etc/tls/ca.crt" || auth["bearerTokenFile"] != token {
+		t.Errorf("ap.prometheusAuth = %v, want the custom CA and the default token", auth)
+	}
+	auth, _ = authOf(&batchv1alpha1.AsyncPrometheusAuthSpec{BearerTokenFile: "/custom/token"})
+	if auth["bearerTokenFile"] != "/custom/token" || auth["caCertFile"] != serviceCA {
+		t.Errorf("ap.prometheusAuth = %v, want the custom token and the default CA", auth)
+	}
+}
+
 func TestSpecToAsyncHelmValues_TransformConfig(t *testing.T) {
 	gw := minimalAsyncGateway()
 	gw.Spec.Processor.AsyncConfig.TransformConfig = &batchv1alpha1.AsyncTransformConfig{
@@ -578,5 +614,47 @@ func TestSpecToAsyncHelmValues_SQLDefaultQueuesDeduplicated(t *testing.T) {
 	queues := ap["transportConfig"].(map[string]any)["queues"].([]any)
 	if len(queues) != 1 {
 		t.Fatalf("len(queues) = %d, want 1 (deduplicated)", len(queues))
+	}
+}
+
+func TestRenderAsyncChart_PrometheusAuthFlags(t *testing.T) {
+	renderer, err := NewHelmRenderer("../../llm-d-async/charts/llm-d-async", testImages(), tlspkg.ProfileValues{})
+	if err != nil {
+		t.Fatalf("NewHelmRenderer() error: %v", err)
+	}
+	argsFor := func(auth *batchv1alpha1.AsyncPrometheusAuthSpec) []string {
+		t.Helper()
+		g := minimalAsyncGateway()
+		g.Spec.Processor.AsyncConfig.PrometheusAuth = auth
+		objects, err := renderer.RenderAsyncChart(g, testSecretName(g))
+		if err != nil {
+			t.Fatalf("RenderAsyncChart() error: %v", err)
+		}
+		for _, obj := range objects {
+			if obj.GetKind() != "Deployment" {
+				continue
+			}
+			containers, _, _ := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+			args, _, _ := unstructured.NestedStringSlice(containers[0].(map[string]any), "args")
+			return args
+		}
+		t.Fatal("async Deployment not found")
+		return nil
+	}
+
+	args := argsFor(&batchv1alpha1.AsyncPrometheusAuthSpec{})
+	for _, want := range []string{
+		"--prometheus-bearer-token-file=/var/run/secrets/kubernetes.io/serviceaccount/token",
+		"--prometheus-ca-cert=/var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt",
+	} {
+		if !slices.Contains(args, want) {
+			t.Errorf("args = %v, want %s", args, want)
+		}
+	}
+
+	for _, arg := range argsFor(nil) {
+		if strings.HasPrefix(arg, "--prometheus-bearer-token-file") || strings.HasPrefix(arg, "--prometheus-ca-cert") {
+			t.Errorf("args contain %s without prometheusAuth, want authentication off", arg)
+		}
 	}
 }

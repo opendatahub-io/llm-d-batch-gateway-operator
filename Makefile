@@ -18,7 +18,7 @@ BATCH_GATEWAY_DIR  ?= batch-gateway
 
 ## Only the llm-d-async chart is sparse-checked-out from llm-d-async.
 LLM_D_ASYNC_REPO ?= https://github.com/opendatahub-io/llm-d-async.git
-LLM_D_ASYNC_REF  ?= 140885437eeb7fe0d0d59e6cc7bf1f548e9aaa09
+LLM_D_ASYNC_REF  ?= 5d8d8459132afd090fe84460591adc3a582d5aa7
 LLM_D_ASYNC_DIR  ?= llm-d-async
 
 ## Deps

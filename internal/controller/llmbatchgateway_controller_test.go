@@ -250,6 +250,108 @@ func TestFileStorageBackendSelection(t *testing.T) {
 	}
 }
 
+// With prometheusAuth set, the async processor sends a bearer token with every
+// Prometheus query, so the API server must refuse a non-https prometheusURL.
+func TestPrometheusAuthRequiresHTTPS(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name        string
+		url         any // nil leaves prometheusURL unset
+		auth        map[string]any
+		wantInvalid bool
+	}{
+		{name: "empty block with https", url: "https://thanos-querier.openshift-monitoring.svc:9091", auth: map[string]any{}},
+		{name: "custom token with https", url: "https://thanos-querier:9091", auth: map[string]any{"bearerTokenFile": "/token"}},
+		{name: "uppercase HTTPS scheme", url: "HTTPS://thanos-querier:9091", auth: map[string]any{}},
+		{name: "empty block with http", url: "http://prometheus:9090", auth: map[string]any{}, wantInvalid: true},
+		{name: "only a CA file with http", url: "http://prometheus:9090", auth: map[string]any{"caCertFile": "/ca.crt"}, wantInvalid: true},
+		{name: "empty block without prometheusURL", url: nil, auth: map[string]any{}, wantInvalid: true},
+		{name: "a URL that only contains https", url: "http://https-proxy:9090", auth: map[string]any{}, wantInvalid: true},
+		{name: "off with http", url: "http://prometheus:9090"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			obj := prometheusAuthGateway("test-prom-auth-"+strings.ToLower(strings.ReplaceAll(tt.name, " ", "-")), tt.url, tt.auth)
+			err := k8sClient.Create(ctx, obj)
+			if !tt.wantInvalid {
+				if err != nil {
+					t.Fatalf("Create() error = %v, want nil", err)
+				}
+				t.Cleanup(func() { _ = k8sClient.Delete(ctx, obj) })
+				return
+			}
+			if !apierrors.IsInvalid(err) {
+				t.Fatalf("Create() error = %v, want Invalid", err)
+			}
+			if !strings.Contains(err.Error(), "prometheusURL must use https:// when prometheusAuth is set") {
+				t.Errorf("Create() error = %v, want the https message", err)
+			}
+		})
+	}
+}
+
+// prometheusAuth: {} means "on", so the API server must keep the empty object;
+// if it were pruned, authentication would silently turn off.
+func TestPrometheusAuthEmptyBlockIsKept(t *testing.T) {
+	ctx := context.Background()
+	obj := prometheusAuthGateway("test-prom-auth-kept", "https://thanos-querier:9091", map[string]any{})
+	if err := k8sClient.Create(ctx, obj); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	t.Cleanup(func() { _ = k8sClient.Delete(ctx, obj) })
+
+	got := &batchv1alpha1.LLMBatchGateway{}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Name: obj.GetName(), Namespace: obj.GetNamespace()}, got); err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if got.Spec.Processor.AsyncConfig == nil || got.Spec.Processor.AsyncConfig.PrometheusAuth == nil {
+		t.Fatal("prometheusAuth: {} was dropped, want it kept")
+	}
+}
+
+func prometheusAuthGateway(name string, url any, auth map[string]any) *unstructured.Unstructured {
+	asyncConfig := map[string]any{"redis": map[string]any{}}
+	if url != nil {
+		asyncConfig["prometheusURL"] = url
+	}
+	if auth != nil {
+		asyncConfig["prometheusAuth"] = auth
+	}
+	obj := &unstructured.Unstructured{}
+	obj.SetUnstructuredContent(map[string]any{
+		"apiVersion": batchv1alpha1.GroupVersion.String(),
+		"kind":       llmBatchGatewayKind,
+		"metadata":   map[string]any{"name": name, "namespace": "default"},
+		"spec": map[string]any{
+			"secretRef":   map[string]any{"name": "test-secrets"},
+			"fileStorage": map[string]any{"fs": map[string]any{"claimName": "files"}},
+			"apiServer":   map[string]any{},
+			"gc":          map[string]any{},
+			"processor":   map[string]any{"asyncConfig": asyncConfig},
+		},
+	})
+	return obj
+}
+
+func TestValidateSpec_PrometheusAuthRequiresHTTPS(t *testing.T) {
+	gw := newTestGateway("test-prom-https")
+	gw.Spec.Processor.AsyncConfig.PrometheusAuth = &batchv1alpha1.AsyncPrometheusAuthSpec{}
+
+	gw.Spec.Processor.AsyncConfig.PrometheusURL = "http://prometheus:9090"
+	if err := validateSpec(gw); err == nil || !strings.Contains(err.Error(), "must use https://") {
+		t.Fatalf("validateSpec() error = %v, want the https error", err)
+	}
+	gw.Spec.Processor.AsyncConfig.PrometheusURL = "https://thanos-querier:9091"
+	if err := validateSpec(gw); err != nil {
+		t.Fatalf("validateSpec() error = %v, want nil", err)
+	}
+	gw.Spec.Processor.AsyncConfig.PrometheusAuth = nil
+	gw.Spec.Processor.AsyncConfig.PrometheusURL = "http://prometheus:9090"
+	if err := validateSpec(gw); err != nil {
+		t.Fatalf("validateSpec() with authentication off error = %v, want nil", err)
+	}
+}
+
 func TestGCSAutoCreateBucketRequiresProjectID(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
