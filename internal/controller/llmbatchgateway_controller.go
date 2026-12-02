@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -42,13 +43,17 @@ const (
 	conditionAsyncProcessorAvailable       = "AsyncProcessorAvailable"
 	conditionAPIServerNetworkPolicyManaged = "APIServerNetworkPolicyManaged"
 
-	dispatchModeAsync        = "async"
-	dispatchModeSync         = "sync"
-	dbBackendPostgreSQL      = "postgresql"
-	fileStorageTypeGCS       = "gcs"
-	gatePrometheusBudget     = "prometheus-budget"
-	gatePrometheusQuery      = "prometheus-query"
-	gatePrometheusSaturation = "prometheus-saturation"
+	dispatchModeAsync         = "async"
+	dispatchModeSync          = "sync"
+	dbBackendPostgreSQL       = "postgresql"
+	fileStorageTypeGCS        = "gcs"
+	gateComposite             = "composite"
+	gateInferencePoolReady    = "inference-pool-ready"
+	gatePrometheusBudget      = "prometheus-budget"
+	gatePrometheusQuery       = "prometheus-query"
+	gatePrometheusSaturation  = "prometheus-saturation"
+	gateTierPriorityAdmission = "tier-priority-admission"
+	gateWaitOnRefuse          = "wait-on-refuse"
 
 	labelKeyComponent       = "app.kubernetes.io/component"
 	labelKeyInstance        = "app.kubernetes.io/instance"
@@ -306,6 +311,14 @@ type statusFailure struct {
 // message, emits a warning event and patches the status subresource. A non-nil
 // return means the status itself could not be patched.
 func (r *LLMBatchGatewayReconciler) recordFailure(ctx context.Context, gw *batchv1alpha1.LLMBatchGateway, failure statusFailure) error {
+	// Decoder errors can echo input. Keep the condition and warning event
+	// writable even when the original diagnostic exceeds their size limits.
+	const maxFailureMessageBytes = 1024
+	if len(failure.message) > maxFailureMessageBytes {
+		const suffix = "..."
+		prefix := failure.message[:maxFailureMessageBytes-len(suffix)]
+		failure.message = strings.ToValidUTF8(prefix, "") + suffix
+	}
 	gw.Status.ObservedGeneration = gw.Generation
 	for _, condType := range failure.conditions {
 		meta.SetStatusCondition(&gw.Status.Conditions, metav1.Condition{
@@ -973,27 +986,145 @@ func validateAsyncQueueGatewayURL(transport string, queues []batchv1alpha1.Async
 }
 
 // validateAsyncPrometheusGates requires prometheusURL for any queue or worker
-// pool that gates on Prometheus metrics.
+// pool whose gate queries Prometheus, including gates nested in the params of
+// composite, wait-on-refuse and tier-priority-admission. A nested gate config
+// the dispatcher cannot decode is reported whether or not prometheusURL is set:
+// the dispatcher fails at startup on it either way.
 func validateAsyncPrometheusGates(transport string, queues []batchv1alpha1.AsyncQueueConfig, pools []batchv1alpha1.AsyncWorkerPool, prometheusURL string) error {
-	if prometheusURL != "" {
-		return nil
-	}
 	for _, queue := range queues {
-		if isPrometheusGate(queue.GateType) {
-			return fmt.Errorf("processor.asyncConfig.prometheusURL is required for %s queue %q with gate %q", transport, queue.Name, queue.GateType)
+		if err := validateGatePrometheusURL(fmt.Sprintf("%s queue %q", transport, queue.Name), queue.GateType, queue.GateParams, prometheusURL); err != nil {
+			return err
 		}
 	}
 	for _, pool := range pools {
-		if isPrometheusGate(pool.GateType) {
-			return fmt.Errorf("processor.asyncConfig.prometheusURL is required for worker pool %q with gate %q", pool.Name, pool.GateType)
+		if err := validateGatePrometheusURL(fmt.Sprintf("worker pool %q", pool.Name), pool.GateType, pool.GateParams, prometheusURL); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func isPrometheusGate(gateType string) bool {
-	return gateType == gatePrometheusBudget || gateType == gatePrometheusQuery || gateType == gatePrometheusSaturation
+func validateGatePrometheusURL(owner, gateType string, params map[string]string, prometheusURL string) error {
+	path, err := prometheusGatePath("gate", gateType, toStringInterfaceMap(params), 1)
+	if err != nil {
+		return fmt.Errorf("processor.asyncConfig gateParams for %s are invalid: %w", owner, err)
+	}
+	if path != "" && prometheusURL == "" {
+		return fmt.Errorf("processor.asyncConfig.prometheusURL is required for %s with %s", owner, path)
+	}
+	return nil
 }
+
+// nestedGateConfig is a gate nested in another gate's params, in the JSON shape
+// llm-d-async decodes (pipeline.GateConfig).
+type nestedGateConfig struct {
+	GateType   string         `json:"gate_type"`
+	GateParams map[string]any `json:"gate_params"`
+}
+
+// prometheusGatePath returns the path to the first gate that queries
+// Prometheus in the gate tree rooted at gateType, for example
+// `gate "wait-on-refuse" > gate "composite" > gates[1] "inference-pool-ready"`,
+// or "" when no gate in the tree does. Nested gates are decoded the way the
+// llm-d-async gate factory decodes them.
+func prometheusGatePath(label, gateType string, params map[string]any, depth int) (string, error) {
+	// A structured child is re-encoded to match the dispatcher's JSON
+	// decoding. Cap the number of times any subtree can be decoded.
+	const maxGateDepth = 32
+	if depth > maxGateDepth {
+		return "", fmt.Errorf("%s: gate nesting exceeds %d levels", label, maxGateDepth)
+	}
+	path := fmt.Sprintf("%s %q", label, gateType)
+	if isPrometheusGate(gateType) {
+		return path, nil
+	}
+
+	var children []nestedGateConfig
+	var childLabel func(i int) string
+	switch gateType {
+	case gateComposite:
+		if err := decodeGateParam(params, "gates", true, &children); err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+		childLabel = func(i int) string { return fmt.Sprintf("gates[%d]", i) }
+	case gateWaitOnRefuse:
+		var child *nestedGateConfig
+		if err := decodeGateParam(params, "gate", true, &child); err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+		if child != nil {
+			children = []nestedGateConfig{*child}
+		}
+		childLabel = func(int) string { return "gate" }
+	case gateTierPriorityAdmission:
+		child := nestedGateConfig{}
+		switch gate := params["saturation_gate"].(type) {
+		case string:
+			child.GateType = gate
+			if gate == "" {
+				return "", fmt.Errorf("%s: saturation_gate is required", path)
+			}
+		case bool, float64:
+			// The dispatcher stringifies these, but neither can name a Prometheus gate.
+		default:
+			return "", fmt.Errorf("%s: saturation_gate is required", path)
+		}
+		if err := decodeGateParam(params, "saturation_gate_params", false, &child.GateParams); err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+		children = []nestedGateConfig{child}
+		childLabel = func(int) string { return "saturation_gate" }
+	}
+
+	// Keep the first Prometheus gate found, but decode every sibling: the
+	// dispatcher builds all of them, so a malformed later one fails it too.
+	var found string
+	for i, child := range children {
+		childPath, err := prometheusGatePath(childLabel(i), child.GateType, child.GateParams, depth+1)
+		if err != nil {
+			return "", fmt.Errorf("%s > %w", path, err)
+		}
+		if found == "" && childPath != "" {
+			found = path + " > " + childPath
+		}
+	}
+	return found, nil
+}
+
+// decodeGateParam decodes params[key] into out. Like the llm-d-async gate
+// factory, it accepts the value as a JSON string (the only form a CRD
+// gateParams value can take) or as already-decoded JSON (inside a nested gate's
+// gate_params). Missing and empty values are errors for required params only.
+func decodeGateParam(params map[string]any, key string, required bool, out any) error {
+	v, ok := params[key]
+	if !ok || v == nil || v == "" {
+		if required {
+			return fmt.Errorf("%s is required", key)
+		}
+		return nil
+	}
+	data, isString := v.(string)
+	raw := []byte(data)
+	if !isString {
+		var err error
+		if raw, err = json.Marshal(v); err != nil {
+			return fmt.Errorf("encoding %s: %w", key, err)
+		}
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("parsing %s: %w", key, err)
+	}
+	return nil
+}
+
+func isPrometheusGate(gateType string) bool {
+	switch gateType {
+	case gatePrometheusBudget, gatePrometheusQuery, gatePrometheusSaturation, gateInferencePoolReady:
+		return true
+	}
+	return false
+}
+
 func conditionMessage(ok bool, trueMsg, falseMsg string) string {
 	if ok {
 		return trueMsg
