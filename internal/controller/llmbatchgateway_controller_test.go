@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -970,9 +971,11 @@ func TestValidateSpecSQLPrometheusGateRequiresURL(t *testing.T) {
 		{name: "queue budget without URL", queueGate: "prometheus-budget", wantError: true},
 		{name: "queue saturation without URL", queueGate: "prometheus-saturation", wantError: true},
 		{name: "queue query without URL", queueGate: "prometheus-query", wantError: true},
+		{name: "queue inference-pool-ready without URL", queueGate: "inference-pool-ready", wantError: true},
 		{name: "worker budget without URL", workerGate: "prometheus-budget", wantError: true},
 		{name: "worker saturation without URL", workerGate: "prometheus-saturation", wantError: true},
 		{name: "worker query without URL", workerGate: "prometheus-query", wantError: true},
+		{name: "worker inference-pool-ready without URL", workerGate: "inference-pool-ready", wantError: true},
 		{name: "queue gate with URL", queueGate: "prometheus-budget", url: "http://prometheus:9090"},
 		{name: "worker gate with URL", workerGate: "prometheus-saturation", url: "http://prometheus:9090"},
 		{name: "other gate without URL", queueGate: "none"},
@@ -1038,6 +1041,231 @@ func TestValidateSpecRequiresPrometheusURLForRedisGates(t *testing.T) {
 			g.Spec.Processor.AsyncConfig.Redis.GateType = tt.queueGate
 			g.Spec.Processor.ModelGateways = map[string]batchv1alpha1.ModelGatewaySpec{
 				"model-a": {InferencePoolName: "pool-a"},
+			}
+
+			err := validateSpec(g)
+			if tt.wantMessage == "" {
+				if err != nil {
+					t.Fatalf("validateSpec() error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantMessage) {
+				t.Fatalf("validateSpec() error = %v, want %q", err, tt.wantMessage)
+			}
+		})
+	}
+}
+
+// TestValidateSpecPrometheusGatesNested covers Prometheus-backed gates nested in
+// composite, wait-on-refuse and tier-priority-admission params, and nested gate
+// configs the dispatcher could not decode.
+func TestValidateSpecPrometheusGatesNested(t *testing.T) {
+	const (
+		poolReady   = `{"gate_type":"inference-pool-ready","gate_params":{"pool":"pool-a"}}`
+		redisQuota  = `{"gate_type":"redis-quota","gate_params":{"address":"redis:6379"}}`
+		promURL     = "http://prometheus:9090"
+		missingURL  = "processor.asyncConfig.prometheusURL is required for "
+		invalidJSON = "gateParams for "
+	)
+	queue := fmt.Sprintf("%q", asyncRequestQueueName("pool-a"))
+	nestedWaitGate := func(levels int) map[string]string {
+		const prefix = `{"gate_type":"wait-on-refuse","gate_params":{"gate":`
+		return map[string]string{
+			"gate": strings.Repeat(prefix, levels-2) + poolReady + strings.Repeat("}}", levels-2),
+		}
+	}
+	tests := []struct {
+		name          string
+		sql           bool
+		queueGate     string
+		queueParams   map[string]string
+		pool          *batchv1alpha1.AsyncWorkerPool
+		prometheusURL string
+		wantMessage   string
+	}{
+		{
+			name:          "32 gate levels are allowed",
+			queueGate:     "wait-on-refuse",
+			queueParams:   nestedWaitGate(32),
+			prometheusURL: promURL,
+		},
+		{
+			name:          "33 gate levels are rejected",
+			queueGate:     "wait-on-refuse",
+			queueParams:   nestedWaitGate(33),
+			prometheusURL: promURL,
+			wantMessage:   "gate nesting exceeds 32 levels",
+		},
+		{
+			name:        "quoted queue environment value is accepted",
+			queueGate:   "composite",
+			queueParams: map[string]string{"gates": `[{"gate_type":"local-max-concurrency","gate_params":{"limit":"$(LIMIT)"}}]`},
+		},
+		{
+			name:        "redis queue inference-pool-ready",
+			queueGate:   "inference-pool-ready",
+			wantMessage: missingURL + `Redis queue ` + queue + ` with gate "inference-pool-ready"`,
+		},
+		{
+			name:        "sql worker pool inference-pool-ready",
+			sql:         true,
+			pool:        &batchv1alpha1.AsyncWorkerPool{Name: "default", Workers: 1, GateType: "inference-pool-ready"},
+			wantMessage: missingURL + `worker pool "default" with gate "inference-pool-ready"`,
+		},
+		{
+			name:        "composite with inference-pool-ready second",
+			queueGate:   "composite",
+			queueParams: map[string]string{"gates": "[" + redisQuota + "," + poolReady + "]"},
+			wantMessage: missingURL + `Redis queue ` + queue + ` with gate "composite" > gates[1] "inference-pool-ready"`,
+		},
+		{
+			name: "wait-on-refuse composite inference-pool-ready on a worker pool",
+			sql:  true,
+			pool: &batchv1alpha1.AsyncWorkerPool{Name: "default", Workers: 1, GateType: "wait-on-refuse", GateParams: map[string]string{
+				"gate": `{"gate_type":"composite","gate_params":{"gates":[` + poolReady + `]}}`,
+			}},
+			wantMessage: missingURL + `worker pool "default" with gate "wait-on-refuse" > gate "composite" > gates[0] "inference-pool-ready"`,
+		},
+		{
+			name:      "composite gates given as a nested JSON string",
+			queueGate: "wait-on-refuse",
+			queueParams: map[string]string{
+				"gate": `{"gate_type":"composite","gate_params":{"gates":"[{\"gate_type\":\"prometheus-query\"}]"}}`,
+			},
+			wantMessage: `with gate "wait-on-refuse" > gate "composite" > gates[0] "prometheus-query"`,
+		},
+		{
+			name:        "tier-priority-admission saturation gate",
+			sql:         true,
+			queueGate:   "tier-priority-admission",
+			queueParams: map[string]string{"saturation_gate": "prometheus-saturation", "saturation_gate_params": `{"pool":"pool-a"}`},
+			wantMessage: missingURL + `SQL queue ` + queue + ` with gate "tier-priority-admission" > saturation_gate "prometheus-saturation"`,
+		},
+		{
+			name:          "nested prometheus gate with prometheusURL",
+			queueGate:     "wait-on-refuse",
+			queueParams:   map[string]string{"gate": poolReady},
+			prometheusURL: promURL,
+		},
+		{
+			name:        "nested gates without prometheus",
+			queueGate:   "wait-on-refuse",
+			queueParams: map[string]string{"gate": `{"gate_type":"composite","gate_params":{"gates":[` + redisQuota + `]}}`},
+		},
+		{
+			name:          "composite without gates",
+			queueGate:     "composite",
+			prometheusURL: promURL,
+			wantMessage:   `gate "composite": gates is required`,
+		},
+		{
+			name:        "composite with empty gates needs no prometheus URL",
+			queueGate:   "composite",
+			queueParams: map[string]string{"gates": "[]"},
+		},
+		{
+			name:        "composite with JSON null gates",
+			queueGate:   "composite",
+			queueParams: map[string]string{"gates": "null"},
+			wantMessage: `gate "composite": gates is required`,
+		},
+		{
+			name:          "wait-on-refuse with empty gate",
+			queueGate:     "wait-on-refuse",
+			queueParams:   map[string]string{"gate": ""},
+			prometheusURL: promURL,
+			wantMessage:   `gate "wait-on-refuse": gate is required`,
+		},
+		{
+			name:        "wait-on-refuse with JSON null gate surrounded by whitespace",
+			queueGate:   "wait-on-refuse",
+			queueParams: map[string]string{"gate": " \tnull\n"},
+			wantMessage: `gate "wait-on-refuse": gate is required`,
+		},
+		{
+			name:      "nested composite with null gates",
+			queueGate: "wait-on-refuse",
+			queueParams: map[string]string{
+				"gate": `{"gate_type":"composite","gate_params":{"gates":null}}`,
+			},
+			wantMessage: `gate "wait-on-refuse" > gate "composite": gates is required`,
+		},
+		{
+			name:          "tier-priority-admission without saturation gate",
+			queueGate:     "tier-priority-admission",
+			prometheusURL: promURL,
+			wantMessage:   `gate "tier-priority-admission": saturation_gate is required`,
+		},
+		{
+			name:        "tier-priority-admission with optional params omitted",
+			queueGate:   "tier-priority-admission",
+			queueParams: map[string]string{"saturation_gate": "constant"},
+		},
+		{
+			name:      "nested saturation gate scalars need no prometheus URL",
+			queueGate: "composite",
+			queueParams: map[string]string{
+				"gates": `[{"gate_type":"tier-priority-admission","gate_params":{"saturation_gate":false}},` +
+					`{"gate_type":"tier-priority-admission","gate_params":{"saturation_gate":0}}]`,
+			},
+		},
+		{
+			name:          "malformed composite gates with prometheusURL",
+			queueGate:     "composite",
+			queueParams:   map[string]string{"gates": `[{"gate_type":`},
+			prometheusURL: promURL,
+			wantMessage:   invalidJSON + `Redis queue ` + queue + ` are invalid: gate "composite": parsing gates`,
+		},
+		{
+			name:      "malformed sibling after a prometheus gate",
+			queueGate: "composite",
+			queueParams: map[string]string{
+				"gates": `[{"gate_type":"prometheus-budget"},{"gate_type":"wait-on-refuse","gate_params":{"gate":"{bad"}}]`,
+			},
+			prometheusURL: promURL,
+			wantMessage:   `gate "composite" > gates[1] "wait-on-refuse": parsing gate`,
+		},
+		{
+			name:        "composite gates given an object",
+			queueGate:   "composite",
+			queueParams: map[string]string{"gates": poolReady},
+			wantMessage: `gate "composite": parsing gates`,
+		},
+		{
+			name: "malformed JSON deep in a worker pool gate",
+			sql:  true,
+			pool: &batchv1alpha1.AsyncWorkerPool{Name: "default", Workers: 1, GateType: "wait-on-refuse", GateParams: map[string]string{
+				"gate": `{"gate_type":"tier-priority-admission","gate_params":{"saturation_gate":"prometheus-budget","saturation_gate_params":"{pool"}}`,
+			}},
+			prometheusURL: promURL,
+			wantMessage:   invalidJSON + `worker pool "default" are invalid: gate "wait-on-refuse" > gate "tier-priority-admission": parsing saturation_gate_params`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := minimalAsyncGateway()
+			g.Spec.Processor.AsyncConfig.ResultPollTimeout = testDuration30s
+			g.Spec.Processor.AsyncConfig.PrometheusURL = tt.prometheusURL
+			g.Spec.Processor.ModelGateways = map[string]batchv1alpha1.ModelGatewaySpec{
+				"model-a": {InferencePoolName: "pool-a"},
+			}
+			if tt.sql {
+				g.Spec.Processor.AsyncConfig.Redis = nil
+				g.Spec.Processor.AsyncConfig.SQL = &batchv1alpha1.AsyncSQLSpec{
+					QueuesConfig: []batchv1alpha1.AsyncQueueConfig{{
+						Name:       asyncRequestQueueName("pool-a"),
+						GateType:   tt.queueGate,
+						GateParams: tt.queueParams,
+					}},
+				}
+			} else {
+				g.Spec.Processor.AsyncConfig.Redis.GateType = tt.queueGate
+				g.Spec.Processor.AsyncConfig.Redis.GateParams = tt.queueParams
+			}
+			if tt.pool != nil {
+				g.Spec.Processor.AsyncConfig.WorkerPools = []batchv1alpha1.AsyncWorkerPool{*tt.pool}
 			}
 
 			err := validateSpec(g)
@@ -2847,9 +3075,10 @@ func TestReconcileRedisValidationFailure(t *testing.T) {
 		batchGWHelmRenderer, asyncHelmRenderer, fakeRecorder, 5*time.Minute, 30*time.Second)
 
 	tests := []struct {
-		name        string
-		mutate      func(*batchv1alpha1.LLMBatchGateway)
-		wantMessage string
+		name           string
+		mutate         func(*batchv1alpha1.LLMBatchGateway)
+		wantMessage    string
+		wantTruncation bool
 	}{
 		{
 			name: "derived queues without a gateway URL",
@@ -2874,6 +3103,35 @@ func TestReconcileRedisValidationFailure(t *testing.T) {
 				g.Spec.Processor.AsyncConfig.Redis.GateType = "prometheus-saturation"
 			},
 			wantMessage: "processor.asyncConfig.prometheusURL is required for Redis queue",
+		},
+		{
+			name: "nested inference-pool-ready gate without prometheusURL",
+			mutate: func(g *batchv1alpha1.LLMBatchGateway) {
+				g.Spec.Processor.AsyncConfig.Redis.GateType = "wait-on-refuse"
+				g.Spec.Processor.AsyncConfig.Redis.GateParams = map[string]string{
+					"gate": `{"gate_type":"composite","gate_params":{"gates":[{"gate_type":"inference-pool-ready","gate_params":{"pool":"pool-a"}}]}}`,
+				}
+			},
+			wantMessage: `with gate "wait-on-refuse" > gate "composite" > gates[0] "inference-pool-ready"`,
+		},
+		{
+			name: "malformed nested gate JSON",
+			mutate: func(g *batchv1alpha1.LLMBatchGateway) {
+				g.Spec.Processor.AsyncConfig.Redis.GateType = "composite"
+				g.Spec.Processor.AsyncConfig.Redis.GateParams = map[string]string{"gates": "[{bad"}
+			},
+			wantMessage: `gate "composite": parsing gates`,
+		},
+		{
+			name: "oversized gate diagnostic",
+			mutate: func(g *batchv1alpha1.LLMBatchGateway) {
+				g.Spec.Processor.AsyncConfig.Redis.GateType = "wait-on-refuse"
+				g.Spec.Processor.AsyncConfig.Redis.GateParams = map[string]string{
+					"gate": `{"gate_type":"constant","gate_params":{"number":` + strings.Repeat("9", 33000) + `}}`,
+				}
+			},
+			wantMessage:    `gate "wait-on-refuse": parsing gate`,
+			wantTruncation: true,
 		},
 	}
 
@@ -2904,11 +3162,14 @@ func TestReconcileRedisValidationFailure(t *testing.T) {
 			if readyCond == nil {
 				t.Fatal("Ready condition missing")
 			}
-			if readyCond.Reason != reasonValidationFailed {
-				t.Errorf("Ready reason = %q, want %q (message: %s)", readyCond.Reason, reasonValidationFailed, readyCond.Message)
+			if readyCond.Status != metav1.ConditionFalse || readyCond.Reason != reasonValidationFailed {
+				t.Errorf("Ready = %s/%q, want False/%q", readyCond.Status, readyCond.Reason, reasonValidationFailed)
 			}
 			if !strings.Contains(readyCond.Message, tt.wantMessage) {
 				t.Errorf("Ready message = %q, want it to contain %q", readyCond.Message, tt.wantMessage)
+			}
+			if tt.wantTruncation && (len(readyCond.Message) > 1024 || !strings.HasSuffix(readyCond.Message, "...")) {
+				t.Errorf("Ready message (%d bytes) must be at most 1024 bytes and end in ...", len(readyCond.Message))
 			}
 
 			var deployments appsv1.DeploymentList

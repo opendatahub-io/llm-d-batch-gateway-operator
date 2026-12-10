@@ -363,6 +363,16 @@ spec:
 EOF
 ```
 
+#### Nested dispatch gates
+
+Gate trees can contain at most 32 levels, counting the outer gate as level one.
+The operator validates nested gate JSON before Kubernetes expands variables in
+the dispatcher’s queue configuration argument. For a queue parameter that
+accepts an integer string, such as `local-max-concurrency`'s `limit`, quote the
+reference in JSON: `"limit": "$(LIMIT)"`, not `"limit": $(LIMIT)`. The variable
+must exist in the dispatcher pod and expand to an integer. Worker-pool gate
+configuration is mounted as a file and does not undergo argument expansion.
+
 #### Media endpoints (audio transcription/translation, image edits)
 
 `/v1/audio/transcriptions`, `/v1/audio/translations` (vLLM) and `/v1/images/edits` (vllm-omni) accept only `multipart/form-data`. To batch them, list them in `extraEndpoints` and add the llm-d-async `s3_multipart` request transform, which rewrites each JSON batch line into the multipart body. This requires upstream llm-d-async v1.1 or later.
