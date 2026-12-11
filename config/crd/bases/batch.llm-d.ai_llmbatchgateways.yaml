@@ -1069,6 +1069,7 @@ spec:
                             description: |-
                               InferencePool is the fallback pool name written into the metrics when
                               a model-server pod does not carry the inference_pool label.
+                            maxLength: 253
                             type: string
                           interval:
                             default: 15s
@@ -1084,6 +1085,7 @@ spec:
                               matchNames:
                                 description: MatchNames selects the listed namespaces.
                                 items:
+                                  maxLength: 63
                                   type: string
                                 maxItems: 32
                                 type: array

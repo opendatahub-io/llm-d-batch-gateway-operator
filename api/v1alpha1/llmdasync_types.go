@@ -357,6 +357,7 @@ type AsyncModelServerMonitorSpec struct {
 	// InferencePool is the fallback pool name written into the metrics when
 	// a model-server pod does not carry the inference_pool label.
 	// +optional
+	// +kubebuilder:validation:MaxLength=253
 	InferencePool string `json:"inferencePool,omitempty"`
 }
 
@@ -368,6 +369,7 @@ type AsyncNamespaceSelectorSpec struct {
 	// MatchNames selects the listed namespaces.
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=63
 	MatchNames []string `json:"matchNames,omitempty"`
 }
 
