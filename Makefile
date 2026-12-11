@@ -1,11 +1,11 @@
 VERSION ?= $(shell cat VERSION)
 IMG ?= quay.io/opendatahub/odh-batch-gateway-operator:latest
-CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.17.3
-ENVTEST ?= go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.21
-ENVTEST_K8S_VERSION ?= 1.33.0
+CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
+ENVTEST ?= go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.23
+ENVTEST_K8S_VERSION ?= 1.35.0
 LOCALBIN ?= $(shell pwd)/bin/k8s
 
-KUSTOMIZE_VERSION ?= v5.8.1
+KUSTOMIZE_VERSION ?= v5.8.3
 KUSTOMIZE ?= $(shell pwd)/bin/kustomize
 
 KIND_CLUSTER_NAME ?= batch-gateway-dev
@@ -35,7 +35,7 @@ build:
 
 ## Lint & Format
 
-GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 
 .PHONY: fmt
 fmt:
