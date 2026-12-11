@@ -535,6 +535,9 @@ func mergeProcessorConfig(m map[string]interface{}, cfg *batchv1alpha1.Processor
 	if cfg.Resumable != nil {
 		resumable := map[string]interface{}{}
 		setIfNotEmpty(resumable, "leaseDuration", cfg.Resumable.LeaseDuration)
+		if cfg.Resumable.CheckpointConcurrency != 0 {
+			resumable["checkpointConcurrency"] = int64(cfg.Resumable.CheckpointConcurrency)
+		}
 		if cfg.Resumable.FinalizeConcurrency != 0 {
 			resumable["finalizeConcurrency"] = int64(cfg.Resumable.FinalizeConcurrency)
 		}

@@ -8,17 +8,29 @@ import (
 	batchv1alpha1 "github.com/opendatahub-io/llm-d-batch-gateway-operator/api/v1alpha1"
 	tlspkg "github.com/opendatahub-io/llm-d-batch-gateway-operator/internal/tls"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func minimalAsyncGateway() *batchv1alpha1.LLMBatchGateway {
 	gw := minimalGateway()
 	concurrency := int32(8)
+	maxResponseBytes := int64(104857600)
 	gw.Spec.Processor.AsyncConfig = &batchv1alpha1.AsyncProcessorSpec{
-		Concurrency:  &concurrency,
-		DrainTimeout: "2m",
+		Concurrency:          &concurrency,
+		DrainTimeout:         "2m",
+		GateWaitTimeout:      "90s",
+		ResultHeaderPrefixes: []string{"x-vllm-omni-", "x-audio-"},
+		MaxResponseBytes:     &maxResponseBytes,
 		InferenceGateway: &batchv1alpha1.InferenceGatewaySpec{
 			URL: testInferenceGatewayURL,
+		},
+		RequestMergePolicyConfig: &batchv1alpha1.AsyncRequestMergePolicySpec{
+			Type: "tier-priority",
+			Parameters: map[string]apiextensionsv1.JSON{
+				"tier_label":      {Raw: []byte(`"tier"`)},
+				"lane_objectives": {Raw: []byte(`{"reserved-interactive":"interactive"}`)},
+			},
 		},
 		Redis: &batchv1alpha1.AsyncRedisSpec{},
 	}
@@ -60,6 +72,49 @@ func TestSpecToAsyncHelmValues(t *testing.T) {
 	t.Run("drainTimeout", func(t *testing.T) {
 		if got := ap["drainTimeout"]; got != "2m" {
 			t.Errorf("drainTimeout = %v, want 2m", got)
+		}
+	})
+
+	t.Run("gateWaitTimeout", func(t *testing.T) {
+		if got := ap["gateWaitTimeout"]; got != "90s" {
+			t.Errorf("gateWaitTimeout = %v, want 90s", got)
+		}
+	})
+
+	t.Run("resultHeaderPrefixes", func(t *testing.T) {
+		want := []any{"x-vllm-omni-", "x-audio-"}
+		if got := ap["resultHeaderPrefixes"]; !slices.Equal(got.([]any), want) {
+			t.Errorf("resultHeaderPrefixes = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("maxResponseBytes", func(t *testing.T) {
+		if got := ap["maxResponseBytes"]; got != int64(104857600) {
+			t.Errorf("maxResponseBytes = %v, want 104857600", got)
+		}
+	})
+
+	t.Run("requestMergePolicyConfig", func(t *testing.T) {
+		got, ok := ap["requestMergePolicyConfig"].(map[string]any)
+		if !ok {
+			t.Fatal("requestMergePolicyConfig missing or wrong type")
+		}
+		if got["type"] != "tier-priority" {
+			t.Errorf("requestMergePolicyConfig.type = %v, want tier-priority", got["type"])
+		}
+		params, ok := got["parameters"].(map[string]any)
+		if !ok {
+			t.Fatal("requestMergePolicyConfig.parameters missing or wrong type")
+		}
+		if params["tier_label"] != "tier" {
+			t.Errorf("requestMergePolicyConfig.parameters.tier_label = %v, want tier", params["tier_label"])
+		}
+		laneObjectives, ok := params["lane_objectives"].(map[string]any)
+		if !ok {
+			t.Fatalf("requestMergePolicyConfig.parameters.lane_objectives = %T, want map", params["lane_objectives"])
+		}
+		if laneObjectives["reserved-interactive"] != "interactive" {
+			t.Errorf("requestMergePolicyConfig.parameters.lane_objectives.reserved-interactive = %v, want interactive", laneObjectives["reserved-interactive"])
 		}
 	})
 
@@ -134,6 +189,12 @@ func TestSpecToAsyncHelmValues_TransportQueues(t *testing.T) {
 			RequestPathURL: "/v1/completions",
 			GateType:       "prometheus-budget",
 			GateParams:     map[string]string{"pool": "pool-a"},
+			DeadlineScaling: &batchv1alpha1.AsyncDeadlineScalingSpec{
+				ThroughputRPS:    2.5,
+				ColdStartSeconds: 120,
+				MaxReplicas:      8,
+				SafetyFactor:     0.8,
+			},
 		},
 		{
 			Name:         asyncRequestQueueName("pool-b"),
@@ -186,6 +247,22 @@ func TestSpecToAsyncHelmValues_TransportQueues(t *testing.T) {
 	}
 	if got := gateParams["pool"]; got != "pool-a" {
 		t.Errorf("gate_params.pool = %v, want pool-a", got)
+	}
+	deadlineScaling, ok := queue["deadline_scaling"].(map[string]any)
+	if !ok {
+		t.Fatal("deadline_scaling missing or wrong type")
+	}
+	if got := deadlineScaling["throughput_rps"]; got != 2.5 {
+		t.Errorf("deadline_scaling.throughput_rps = %v, want 2.5", got)
+	}
+	if got := deadlineScaling["cold_start_seconds"]; got != float64(120) {
+		t.Errorf("deadline_scaling.cold_start_seconds = %v, want 120", got)
+	}
+	if got := deadlineScaling["max_replicas"]; got != int64(8) {
+		t.Errorf("deadline_scaling.max_replicas = %v, want 8", got)
+	}
+	if got := deadlineScaling["safety_factor"]; got != float64(0.8) {
+		t.Errorf("deadline_scaling.safety_factor = %v, want 0.8", got)
 	}
 	inheritedQueue, ok := queues[1].(map[string]any)
 	if !ok {
@@ -369,6 +446,10 @@ func TestSpecToAsyncHelmValues_ModelServerMonitor(t *testing.T) {
 		Port:     "modelserver",
 		Path:     "/metrics",
 		Interval: "15s",
+		NamespaceSelector: &batchv1alpha1.AsyncNamespaceSelectorSpec{
+			MatchNames: []string{"llm-d-optimized-baseline"},
+		},
+		InferencePool: "optimized-baseline",
 	}
 	vals := specToAsyncHelmValues(gw, testSecretName(gw), testImages())
 	ap := vals["ap"].(map[string]any)
@@ -388,6 +469,16 @@ func TestSpecToAsyncHelmValues_ModelServerMonitor(t *testing.T) {
 	}
 	if got := sel["llm-d.ai/role"]; got != "decode" {
 		t.Errorf("selector[llm-d.ai/role] = %v, want decode", got)
+	}
+	nsSel, ok := msm["namespaceSelector"].(map[string]any)
+	if !ok {
+		t.Fatal("modelServerMonitor.namespaceSelector missing")
+	}
+	if got := nsSel["matchNames"].([]any); !slices.Equal(got, []any{"llm-d-optimized-baseline"}) {
+		t.Errorf("modelServerMonitor.namespaceSelector.matchNames = %v, want [llm-d-optimized-baseline]", got)
+	}
+	if got := msm["inferencePool"]; got != "optimized-baseline" {
+		t.Errorf("modelServerMonitor.inferencePool = %v, want optimized-baseline", got)
 	}
 }
 

@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
 // --- Async Processor ---
@@ -43,11 +44,32 @@ type AsyncProcessorSpec struct {
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$`
 	DrainTimeout string `json:"drainTimeout,omitempty"`
 
+	// GateWaitTimeout is the maximum time a worker waits at a pool gate before
+	// the request is re-enqueued (e.g. "90s").
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$`
+	// +kubebuilder:validation:MaxLength=32
+	GateWaitTimeout string `json:"gateWaitTimeout,omitempty"`
+
 	// ResultPollTimeout is the maximum time the batch-gateway processor waits
 	// for an async dispatch result before timing out (e.g. "30s").
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$`
 	// +kubebuilder:validation:MaxLength=32
 	ResultPollTimeout string `json:"resultPollTimeout,omitempty"`
+
+	// ResultHeaderPrefixes are the response header prefixes copied into the
+	// async result metadata.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=253
+	ResultHeaderPrefixes []string `json:"resultHeaderPrefixes,omitempty"`
+
+	// MaxResponseBytes limits the size of one inference response body. Zero
+	// means unlimited.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	MaxResponseBytes *int64 `json:"maxResponseBytes,omitempty"`
 
 	// GCSSignedURLHosts lists the hosts the batch-gateway processor accepts in
 	// signed body.file HTTPS URLs. Each entry is a lowercase hostname, with no
@@ -97,6 +119,11 @@ type AsyncProcessorSpec struct {
 	// TransformConfig modifies request bodies before forwarding to the inference gateway.
 	// +optional
 	TransformConfig *AsyncTransformConfig `json:"transformConfig,omitempty"`
+
+	// RequestMergePolicyConfig selects the request merge policy and its
+	// parameters.
+	// +optional
+	RequestMergePolicyConfig *AsyncRequestMergePolicySpec `json:"requestMergePolicyConfig,omitempty"`
 
 	// ModelServerMonitor configs a PodMonitor that scrapes model server metrics.
 	ModelServerMonitor *AsyncModelServerMonitorSpec `json:"modelServerMonitor,omitempty"`
@@ -204,6 +231,49 @@ type AsyncQueueConfig struct {
 
 	// GateParams overrides the gate parameters for this queue.
 	GateParams map[string]string `json:"gateParams,omitempty"`
+
+	// DeadlineScaling enables the experimental KEDA-oriented
+	// required-replicas gauge for this queue.
+	// +optional
+	DeadlineScaling *AsyncDeadlineScalingSpec `json:"deadlineScaling,omitempty"`
+}
+
+// AsyncRequestMergePolicySpec configures the request merge policy.
+type AsyncRequestMergePolicySpec struct {
+	// Type is the merge policy type, for example "random-robin" or "tier-priority".
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MaxLength=253
+	Type string `json:"type"`
+
+	// Parameters contains the policy's settings as JSON values. Nested values,
+	// such as tier-priority lane_objectives, are supported.
+	// +optional
+	Parameters map[string]apiextensionsv1.JSON `json:"parameters,omitempty"`
+}
+
+// AsyncDeadlineScalingSpec configures the deadline-driven required-replicas gauge.
+type AsyncDeadlineScalingSpec struct {
+	// ThroughputRPS is the number of queue items one replica completes per second.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Minimum=0.001
+	ThroughputRPS float64 `json:"throughputRps"`
+
+	// ColdStartSeconds is how long a new replica takes to start serving.
+	// +kubebuilder:default=0
+	// +kubebuilder:validation:Minimum=0
+	ColdStartSeconds float64 `json:"coldStartSeconds,omitempty"`
+
+	// MaxReplicas caps the gauge value.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Minimum=1
+	MaxReplicas int32 `json:"maxReplicas"`
+
+	// SafetyFactor shrinks usable serving time before each deadline bucket.
+	// Zero means 1.
+	// +kubebuilder:default=0
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=1
+	SafetyFactor float64 `json:"safetyFactor,omitempty"`
 }
 
 // AsyncTLSSpec configures TLS for the async processor's connections to the
@@ -279,6 +349,28 @@ type AsyncModelServerMonitorSpec struct {
 	// +kubebuilder:default="15s"
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$`
 	Interval string `json:"interval,omitempty"`
+
+	// NamespaceSelector selects the namespaces to scrape for model server metrics.
+	// +optional
+	NamespaceSelector *AsyncNamespaceSelectorSpec `json:"namespaceSelector,omitempty"`
+
+	// InferencePool is the fallback pool name written into the metrics when
+	// a model-server pod does not carry the inference_pool label.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	InferencePool string `json:"inferencePool,omitempty"`
+}
+
+// AsyncNamespaceSelectorSpec selects namespaces for a PodMonitor.
+type AsyncNamespaceSelectorSpec struct {
+	// Any selects all namespaces.
+	Any bool `json:"any,omitempty"`
+
+	// MatchNames selects the listed namespaces.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=63
+	MatchNames []string `json:"matchNames,omitempty"`
 }
 
 // AsyncWorkerPool defines a named worker pool configuration for the async-processor.
