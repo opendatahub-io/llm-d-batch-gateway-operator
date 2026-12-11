@@ -13,12 +13,12 @@ KIND_CLUSTER_NAME ?= batch-gateway-dev
 ## The full batch-gateway repo is checked out in $(BATCH_GATEWAY_DIR); the operator uses its chart + e2e tests.
 ## This replaces the old git submodule solution.
 BATCH_GATEWAY_REPO ?= https://github.com/opendatahub-io/batch-gateway.git
-BATCH_GATEWAY_REF  ?= 2289116f5c582059625a0f86ae6627051b17c542
+BATCH_GATEWAY_REF  ?= 77271df4acbabdcfd430c69a63879c736315e8b9
 BATCH_GATEWAY_DIR  ?= batch-gateway
 
 ## Only the llm-d-async chart is sparse-checked-out from llm-d-async.
 LLM_D_ASYNC_REPO ?= https://github.com/opendatahub-io/llm-d-async.git
-LLM_D_ASYNC_REF  ?= 5d8d8459132afd090fe84460591adc3a582d5aa7
+LLM_D_ASYNC_REF  ?= 6bd259964ecf467b1f887be825c31daa8f59fbc4
 LLM_D_ASYNC_DIR  ?= llm-d-async
 
 ## Deps
@@ -53,7 +53,7 @@ lint:
 
 .PHONY: manifests
 manifests:
-	$(CONTROLLER_GEN) rbac:roleName=operator crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
+	$(CONTROLLER_GEN) rbac:roleName=operator crd:allowDangerousTypes=true webhook paths="./..." output:crd:artifacts:config=config/crd/bases
 
 .PHONY: generate
 generate:

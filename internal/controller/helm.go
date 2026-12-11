@@ -13,6 +13,7 @@ import (
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
 	networkingv1 "k8s.io/api/networking/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
 
@@ -129,6 +130,17 @@ func toStringInterfaceMap(m map[string]string) map[string]interface{} {
 	result := make(map[string]interface{}, len(m))
 	for k, v := range m {
 		result[k] = v
+	}
+	return result
+}
+
+func jsonValuesToInterfaceMap(m map[string]apiextensionsv1.JSON) map[string]any {
+	result := make(map[string]any, len(m))
+	for key, raw := range m {
+		var value any
+		// The API server only stores valid JSON here, so this cannot fail.
+		_ = json.Unmarshal(raw.Raw, &value)
+		result[key] = value
 	}
 	return result
 }

@@ -536,6 +536,10 @@ type ResumableConfigSpec struct {
 	// +kubebuilder:validation:MaxLength=32
 	LeaseDuration string `json:"leaseDuration,omitempty"`
 
+	// CheckpointConcurrency bounds parallel result checkpoints within one batch.
+	// +kubebuilder:validation:Minimum=1
+	CheckpointConcurrency int32 `json:"checkpointConcurrency,omitempty"`
+
 	// FinalizeConcurrency bounds parallel result-object fetches during finalization.
 	// +kubebuilder:validation:Minimum=1
 	FinalizeConcurrency int32 `json:"finalizeConcurrency,omitempty"`

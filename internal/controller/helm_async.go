@@ -102,6 +102,20 @@ func specToAsyncHelmValues(gw *batchv1alpha1.LLMBatchGateway, secretName string,
 	}
 
 	setIfNotEmpty(ap, "drainTimeout", ac.DrainTimeout)
+	setIfNotEmpty(ap, "gateWaitTimeout", ac.GateWaitTimeout)
+	if len(ac.ResultHeaderPrefixes) > 0 {
+		ap["resultHeaderPrefixes"] = toInterfaceSlice(ac.ResultHeaderPrefixes)
+	}
+	if ac.MaxResponseBytes != nil {
+		ap["maxResponseBytes"] = *ac.MaxResponseBytes
+	}
+	if ac.RequestMergePolicyConfig != nil {
+		policy := map[string]any{"type": ac.RequestMergePolicyConfig.Type}
+		if len(ac.RequestMergePolicyConfig.Parameters) > 0 {
+			policy["parameters"] = jsonValuesToInterfaceMap(ac.RequestMergePolicyConfig.Parameters)
+		}
+		ap["requestMergePolicyConfig"] = policy
+	}
 
 	setIfNotEmpty(ap, "prometheusURL", ac.PrometheusURL)
 	setIfNotEmpty(ap, "prometheusCacheTTL", ac.PrometheusCacheTTL)
@@ -248,6 +262,19 @@ func specToAsyncHelmValues(gw *batchv1alpha1.LLMBatchGateway, secretName string,
 		setIfNotEmpty(msm, "port", ac.ModelServerMonitor.Port)
 		setIfNotEmpty(msm, "path", ac.ModelServerMonitor.Path)
 		setIfNotEmpty(msm, "interval", ac.ModelServerMonitor.Interval)
+		if ac.ModelServerMonitor.NamespaceSelector != nil {
+			ns := map[string]any{}
+			if ac.ModelServerMonitor.NamespaceSelector.Any {
+				ns["any"] = true
+			}
+			if len(ac.ModelServerMonitor.NamespaceSelector.MatchNames) > 0 {
+				ns["matchNames"] = toInterfaceSlice(ac.ModelServerMonitor.NamespaceSelector.MatchNames)
+			}
+			if len(ns) > 0 {
+				msm["namespaceSelector"] = ns
+			}
+		}
+		setIfNotEmpty(msm, "inferencePool", ac.ModelServerMonitor.InferencePool)
 		ap["modelServerMonitor"] = msm
 	}
 
@@ -308,6 +335,19 @@ func asyncQueueValues(queueConfigs []batchv1alpha1.AsyncQueueConfig, gatewayURL 
 		setIfNotEmpty(qm, "gate_type", q.GateType)
 		if len(q.GateParams) > 0 {
 			qm["gate_params"] = toStringInterfaceMap(q.GateParams)
+		}
+		if q.DeadlineScaling != nil {
+			ds := map[string]any{
+				"throughput_rps": q.DeadlineScaling.ThroughputRPS,
+				"max_replicas":   int64(q.DeadlineScaling.MaxReplicas),
+			}
+			if q.DeadlineScaling.ColdStartSeconds != 0 {
+				ds["cold_start_seconds"] = q.DeadlineScaling.ColdStartSeconds
+			}
+			if q.DeadlineScaling.SafetyFactor != 0 {
+				ds["safety_factor"] = q.DeadlineScaling.SafetyFactor
+			}
+			qm["deadline_scaling"] = ds
 		}
 		queues = append(queues, qm)
 	}

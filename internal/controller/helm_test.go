@@ -1094,9 +1094,10 @@ func TestSpecToHelmValues_ProcessorConfig(t *testing.T) {
 			Recovery:    4,
 		},
 		Resumable: &batchv1alpha1.ResumableConfigSpec{
-			LeaseDuration:       "5m",
-			FinalizeConcurrency: 16,
-			FinalizeTimeout:     "30m",
+			LeaseDuration:         "5m",
+			CheckpointConcurrency: 32,
+			FinalizeConcurrency:   16,
+			FinalizeTimeout:       "30m",
 		},
 		InputFileDiskBudgetPercent:     20,
 		ExtraEndpoints:                 ptr.To([]string{classifyEndpoint}),
@@ -1132,6 +1133,9 @@ func TestSpecToHelmValues_ProcessorConfig(t *testing.T) {
 	}
 	if got := resumable["leaseDuration"]; got != "5m" {
 		t.Errorf("resumable.leaseDuration = %v, want 5m", got)
+	}
+	if got := resumable["checkpointConcurrency"]; got != int64(32) {
+		t.Errorf("resumable.checkpointConcurrency = %v, want 32", got)
 	}
 	if got := resumable["finalizeConcurrency"]; got != int64(16) {
 		t.Errorf("resumable.finalizeConcurrency = %v, want 16", got)

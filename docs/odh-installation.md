@@ -172,11 +172,9 @@ grant `storage.buckets.create`.
 
 #### Signed GCS audio media
 
-> **Not yet supported by the bundled components.** The operator accepts and passes on
-> `provider` and `gcsSignedURLHosts`, but the pinned batch-gateway chart and processor
-> do not read them yet, and the pinned llm-d-async image has no `gcs_file_multipart`
-> transform. Until a release of this operator pins batch-gateway and llm-d-async
-> versions that support signed URLs, this setup does not work.
+This setup is supported by the component pins in this branch. Older operator
+releases that pin a batch-gateway chart without per-model `provider` or an
+llm-d-async image without `gcs_file_multipart` do not provide it.
 
 For `/v1/audio/transcriptions` and `/v1/audio/translations`, add the endpoints to `spec.extraEndpoints`
 and put a signed GCS V4 HTTPS URL in the batch input line's `body.file`. The processor checks the URL's
