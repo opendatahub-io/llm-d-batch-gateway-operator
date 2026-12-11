@@ -1,11 +1,11 @@
 VERSION ?= $(shell cat VERSION)
 IMG ?= quay.io/opendatahub/odh-batch-gateway-operator:latest
-CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.17.3
-ENVTEST ?= go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.21
-ENVTEST_K8S_VERSION ?= 1.33.0
+CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
+ENVTEST ?= go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.23
+ENVTEST_K8S_VERSION ?= 1.35.0
 LOCALBIN ?= $(shell pwd)/bin/k8s
 
-KUSTOMIZE_VERSION ?= v5.8.1
+KUSTOMIZE_VERSION ?= v5.8.3
 KUSTOMIZE ?= $(shell pwd)/bin/kustomize
 
 KIND_CLUSTER_NAME ?= batch-gateway-dev
@@ -13,12 +13,12 @@ KIND_CLUSTER_NAME ?= batch-gateway-dev
 ## The full batch-gateway repo is checked out in $(BATCH_GATEWAY_DIR); the operator uses its chart + e2e tests.
 ## This replaces the old git submodule solution.
 BATCH_GATEWAY_REPO ?= https://github.com/opendatahub-io/batch-gateway.git
-BATCH_GATEWAY_REF  ?= 2289116f5c582059625a0f86ae6627051b17c542
+BATCH_GATEWAY_REF  ?= 77271df4acbabdcfd430c69a63879c736315e8b9
 BATCH_GATEWAY_DIR  ?= batch-gateway
 
 ## Only the llm-d-async chart is sparse-checked-out from llm-d-async.
 LLM_D_ASYNC_REPO ?= https://github.com/opendatahub-io/llm-d-async.git
-LLM_D_ASYNC_REF  ?= 5d8d8459132afd090fe84460591adc3a582d5aa7
+LLM_D_ASYNC_REF  ?= 6bd259964ecf467b1f887be825c31daa8f59fbc4
 LLM_D_ASYNC_DIR  ?= llm-d-async
 
 ## Deps
@@ -35,7 +35,7 @@ build:
 
 ## Lint & Format
 
-GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 
 .PHONY: fmt
 fmt:
