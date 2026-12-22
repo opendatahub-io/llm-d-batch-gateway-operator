@@ -312,6 +312,12 @@ type AsyncTLSSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	KeyKey string `json:"keyKey,omitempty"`
+
+	// MinVersion is the minimum TLS version accepted by the async processor.
+	// Use VersionTLS12 only when an endpoint supports TLS 1.2 but not TLS 1.3.
+	// +kubebuilder:validation:Enum=VersionTLS12;VersionTLS13
+	// +kubebuilder:default=VersionTLS13
+	MinVersion string `json:"minVersion,omitempty"`
 }
 
 type AsyncTransformConfig struct {

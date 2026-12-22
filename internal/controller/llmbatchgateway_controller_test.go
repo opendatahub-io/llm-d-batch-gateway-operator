@@ -680,6 +680,8 @@ func TestAsyncTLSAdmission(t *testing.T) {
 		{name: "secret with CA", tls: map[string]any{"secretName": "igw-tls", "caCertKey": "ca.crt"}},
 		{name: "secret with mTLS pair", tls: map[string]any{"secretName": "igw-tls", "certKey": "tls.crt", "keyKey": "tls.key"}},
 		{name: "insecure skip verify alone", tls: map[string]any{"insecureSkipVerify": true}},
+		{name: "shared TLS 1.2 value", tls: map[string]any{"minVersion": "VersionTLS12"}},
+		{name: "shared TLS 1.3 value", tls: map[string]any{"minVersion": "VersionTLS13"}},
 		{
 			name:        "CA key without secret",
 			tls:         map[string]any{"caCertKey": "ca.crt"},
@@ -723,6 +725,26 @@ func TestAsyncTLSAdmission(t *testing.T) {
 		{
 			name:        "explicit empty secret name with cert keys",
 			tls:         map[string]any{"secretName": "", "certKey": "tls.crt", "keyKey": "tls.key"},
+			wantInvalid: true,
+		},
+		{
+			name:        "chart-native Async TLS value",
+			tls:         map[string]any{"minVersion": "1.2"},
+			wantInvalid: true,
+		},
+		{
+			name:        "unknown TLS version",
+			tls:         map[string]any{"minVersion": "VersionTLS14"},
+			wantInvalid: true,
+		},
+		{
+			name:        "numeric TLS version",
+			tls:         map[string]any{"minVersion": "14"},
+			wantInvalid: true,
+		},
+		{
+			name:        "explicit empty TLS minimum",
+			tls:         map[string]any{"minVersion": ""},
 			wantInvalid: true,
 		},
 	}

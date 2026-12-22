@@ -13,12 +13,12 @@ KIND_CLUSTER_NAME ?= batch-gateway-dev
 ## The full batch-gateway repo is checked out in $(BATCH_GATEWAY_DIR); the operator uses its chart + e2e tests.
 ## This replaces the old git submodule solution.
 BATCH_GATEWAY_REPO ?= https://github.com/opendatahub-io/batch-gateway.git
-BATCH_GATEWAY_REF  ?= 77271df4acbabdcfd430c69a63879c736315e8b9
+BATCH_GATEWAY_REF  ?= 9e13b1ebdeecec7a4ea1576e2e0e38963910a884
 BATCH_GATEWAY_DIR  ?= batch-gateway
 
 ## Only the llm-d-async chart is sparse-checked-out from llm-d-async.
 LLM_D_ASYNC_REPO ?= https://github.com/opendatahub-io/llm-d-async.git
-LLM_D_ASYNC_REF  ?= 6bd259964ecf467b1f887be825c31daa8f59fbc4
+LLM_D_ASYNC_REF  ?= 779b2ebbd0615c7c3f752cf070512d4a33608e87
 LLM_D_ASYNC_DIR  ?= llm-d-async
 
 ## Deps

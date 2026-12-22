@@ -201,6 +201,7 @@ func specToAsyncHelmValues(gw *batchv1alpha1.LLMBatchGateway, secretName string,
 		setIfNotEmpty(tls, "caCertKey", ac.TLS.CACertKey)
 		setIfNotEmpty(tls, "certKey", ac.TLS.CertKey)
 		setIfNotEmpty(tls, "keyKey", ac.TLS.KeyKey)
+		setIfNotEmpty(tls, "minVersion", asyncTLSMinVersion(ac.TLS.MinVersion))
 		ap["tls"] = tls
 	}
 
@@ -318,6 +319,19 @@ func specToAsyncHelmValues(gw *batchv1alpha1.LLMBatchGateway, secretName string,
 		// previous async-processor chart during in-place operator upgrades.
 		"nameOverride": "async-processor",
 		"ap":           ap,
+	}
+}
+
+// asyncTLSMinVersion converts the operator's shared TLS version enum into the
+// value format accepted by the llm-d-async chart.
+func asyncTLSMinVersion(minVersion string) string {
+	switch minVersion {
+	case "VersionTLS12":
+		return "1.2"
+	case "VersionTLS13":
+		return "1.3"
+	default:
+		return ""
 	}
 }
 

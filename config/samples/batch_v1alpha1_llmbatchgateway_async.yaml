@@ -16,6 +16,10 @@ spec:
   #   postgresql:
   #     pool:
   #       maxConnections: 8
+  # Batch Gateway outbound client TLS minimum. The default is VersionTLS13.
+  # Use VersionTLS12 only for an endpoint that supports TLS 1.2 but not TLS 1.3.
+  # clientTLS:
+  #   minVersion: VersionTLS13
   extraEndpoints:
   - /v1/classify
   # Signed GCS audio requires a Batch Gateway chart and processor with signed URL
@@ -147,6 +151,7 @@ spec:
       #   certKey: tls.crt         # mTLS client cert (needs keyKey)
       #   keyKey: tls.key          # mTLS client key (needs certKey)
       #   insecureSkipVerify: false  # not recommended in production
+      #   minVersion: VersionTLS13  # use VersionTLS12 only for a TLS 1.2-only endpoint
       # transformConfig:
       #   requestTransforms:
       #   # For signed URLs in body.file. Match the model's provider and host list above.

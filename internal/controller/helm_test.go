@@ -350,6 +350,103 @@ func TestSpecToHelmValues_TLS(t *testing.T) {
 	})
 }
 
+func TestSpecToHelmValues_ClientTLS(t *testing.T) {
+	t.Run("default uses the chart value", func(t *testing.T) {
+		gw := minimalGateway()
+		vals := mustSpecToBatchHelmValues(t, gw, testSecretName(gw), testImages())
+		global := vals["global"].(map[string]interface{})
+		if _, ok := global["clientTLS"]; ok {
+			t.Error("global.clientTLS should be omitted when spec.clientTLS is unset")
+		}
+	})
+
+	t.Run("TLS 1.2 compatibility override", func(t *testing.T) {
+		gw := minimalGateway()
+		gw.Spec.ClientTLS = &batchv1alpha1.ClientTLSSpec{MinVersion: "VersionTLS12"}
+		vals := mustSpecToBatchHelmValues(t, gw, testSecretName(gw), testImages())
+		global := vals["global"].(map[string]interface{})
+		clientTLS, ok := global["clientTLS"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("global.clientTLS not a map: %T", global["clientTLS"])
+		}
+		if got := clientTLS["minVersion"]; got != "VersionTLS12" {
+			t.Errorf("global.clientTLS.minVersion = %v, want VersionTLS12", got)
+		}
+	})
+}
+
+func TestRenderBatchChart_ClientTLS(t *testing.T) {
+	renderer, err := NewHelmRenderer("../../batch-gateway/charts/batch-gateway", testImages(), tlspkg.ProfileValues{})
+	if err != nil {
+		t.Fatalf("NewHelmRenderer() error = %v", err)
+	}
+
+	gw := minimalGateway()
+	gw.Spec.ClientTLS = &batchv1alpha1.ClientTLSSpec{MinVersion: "VersionTLS12"}
+	objects, err := renderer.RenderBatchChart(gw, testSecretName(gw))
+	if err != nil {
+		t.Fatalf("RenderBatchChart() error = %v", err)
+	}
+
+	foundProcessorConfig := false
+	foundMigrateArg := false
+	for _, obj := range objects {
+		if obj.GetKind() == kindConfigMap && strings.Contains(obj.GetName(), "processor") {
+			data, found, err := unstructured.NestedString(obj.Object, "data", "config.yaml")
+			if err != nil {
+				t.Fatalf("reading processor ConfigMap data: %v", err)
+			}
+			if !found {
+				t.Fatal("processor ConfigMap has no data.config.yaml")
+			}
+			foundProcessorConfig = true
+			if !strings.Contains(data, `tls_min_version: "VersionTLS12"`) {
+				t.Fatalf("processor ConfigMap PostgreSQL TLS minimum missing; got:\n%s", data)
+			}
+			if !strings.Contains(data, `redis_tls_min_version: "VersionTLS12"`) {
+				t.Fatalf("processor ConfigMap Redis TLS minimum missing; got:\n%s", data)
+			}
+			continue
+		}
+
+		if obj.GetKind() != "Deployment" || !strings.Contains(obj.GetName(), "apiserver") {
+			continue
+		}
+		initContainers, found, err := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "initContainers")
+		if err != nil {
+			t.Fatalf("reading API server initContainers: %v", err)
+		}
+		if !found {
+			t.Fatal("API server Deployment has no initContainers")
+		}
+		for _, item := range initContainers {
+			initContainer, ok := item.(map[string]interface{})
+			if !ok {
+				t.Fatalf("initContainer is %T, want map[string]interface{}", item)
+			}
+			if initContainer["name"] != "migrate" {
+				continue
+			}
+			args, ok := initContainer["args"].([]interface{})
+			if !ok {
+				t.Fatalf("migrate args is %T, want []interface{}", initContainer["args"])
+			}
+			for _, arg := range args {
+				if arg == "--tls-min-version=VersionTLS12" {
+					foundMigrateArg = true
+				}
+			}
+		}
+	}
+
+	if !foundProcessorConfig {
+		t.Fatal("processor ConfigMap not rendered")
+	}
+	if !foundMigrateArg {
+		t.Fatal("migrate initContainer TLS minimum argument missing")
+	}
+}
+
 func TestSpecToHelmValues_HTTPRoute(t *testing.T) {
 	gw := minimalGateway()
 	gw.Spec.HTTPRoute = &batchv1alpha1.HTTPRouteSpec{
