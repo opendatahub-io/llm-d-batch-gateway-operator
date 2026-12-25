@@ -1,0 +1,100 @@
+name: PR Build Validation
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check-relevant-changes:
+    name: Check Relevant Changes
+    runs-on: ubuntu-latest
+    outputs:
+      relevant: ${{ steps.decide.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Evaluate path relevance
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          RELEVANT='^\.tekton/|^(Dockerfile|Dockerfile\.konflux)$|^\.dockerignore$|^Makefile$|^go\.(mod|sum)$|^(cmd|api|internal)/|^\.github/workflows/pr-build-validation\.yml$|^hack/validate-build\.sh$'
+          if [ -z "$RELEVANT" ]; then
+            echo "❌ RELEVANT must be set" >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed_file=$(mktemp)
+          trap 'rm -f "$changed_file"' EXIT
+          git diff --no-renames --name-only -z "origin/${BASE_REF}...HEAD" > "$changed_file" || exit 1
+          status=0
+          grep -Ezq -- "$RELEVANT" "$changed_file" || status=$?
+          case "$status" in
+            0) relevant=true ;;
+            1) relevant=false ;;
+            *)
+              echo "❌ relevance check failed (grep status $status)" >&2
+              exit 1
+              ;;
+          esac
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+
+  build-validation:
+    name: Build and Validate Konflux Image
+    needs: check-relevant-changes
+    if: needs.check-relevant-changes.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and validate image
+        env:
+          IMAGE_NAME: odh-batch-gateway-operator:pr-${{ github.sha }}
+        run: bash ./hack/validate-build.sh
+
+  summary:
+    name: Build Validation Summary
+    if: always()
+    needs: [check-relevant-changes, build-validation]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          gate=$(jq -r '."check-relevant-changes".result' <<< "$NEEDS")
+          relevant=$(jq -r '."check-relevant-changes".outputs.relevant' <<< "$NEEDS")
+          build=$(jq -r '."build-validation".result' <<< "$NEEDS")
+          if [ "$gate" != "success" ]; then
+            echo "❌ check-relevant-changes result was '$gate'" >&2
+            exit 1
+          fi
+          if [ "$relevant" = "false" ]; then
+            if [ "$build" != "skipped" ]; then
+              echo "❌ out-of-scope run had build-validation result '$build'" >&2
+              exit 1
+            fi
+          elif [ "$build" != "success" ]; then
+            echo "❌ build-validation result was '$build'" >&2
+            exit 1
+          fi
+          echo "✅ build validation accounted for (relevant=$relevant)"
