@@ -3,3 +3,5 @@ kind: Kustomization
 
 resources:
   - allow-metrics-traffic.yaml
+
+namePrefix: llm-d-batch-gateway-
