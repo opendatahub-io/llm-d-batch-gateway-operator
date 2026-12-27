@@ -49,6 +49,10 @@ vet:
 lint:
 	$(GOLANGCI_LINT) run
 
+.PHONY: validate-build
+validate-build:
+	bash ./hack/validate-build.sh
+
 ## Code Generation
 
 .PHONY: manifests
