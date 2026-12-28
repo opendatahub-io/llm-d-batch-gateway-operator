@@ -135,6 +135,12 @@ transport. For the SQL async transport, ensure the
 referenced Secret contains `postgresql-url` and configure
 `spec.processor.asyncConfig.sql`.
 
+For a TLS PostgreSQL endpoint, include `sslmode=require`, `sslmode=verify-ca` or `sslmode=verify-full` in `postgresql-url`.
+Do not omit `sslmode` or use `prefer` or `allow`: those modes can fall back to plaintext.
+Use `sslmode=disable` only for an intentional local plaintext database. Batch Gateway and Async Processor clients default to TLS 1.3.
+This is a breaking change from the previous TLS 1.2 default; see the [upgrade guide](async-default-migration.md#outbound-tls-compatibility-is-a-breaking-change)
+for the TLS 1.2 compatibility fields.
+
 #### Google Cloud Storage
 
 Set exactly one of `spec.fileStorage.s3`, `spec.fileStorage.gcs`, or

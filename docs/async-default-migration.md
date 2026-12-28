@@ -2,11 +2,11 @@
 
 ## Scope
 
-This guide applies to the OpenDataHub downstream `LLMBatchGateway` operator when upgrading to a release where asynchronous dispatch is the only dispatch mode and core Batch Gateway storage uses PostgreSQL.
+This guide applies to the OpenDataHub downstream `LLMBatchGateway` operator when upgrading to a release where asynchronous dispatch is the only dispatch mode, core Batch Gateway storage uses PostgreSQL, and outbound clients default to TLS 1.3.
 
 The upstream `llm-d` default is unchanged.
 
-This release contains **breaking changes to the `LLMBatchGateway` spec**. Read the sections below before upgrading.
+This release contains **breaking changes to the `LLMBatchGateway` spec and outbound TLS defaults**. Read the sections below before upgrading.
 
 Existing synchronous deployments are **not migrated in place**. Drain them and
 re-deploy as async: see [Migration path](#migration-path-drain-then-re-deploy).
@@ -53,8 +53,8 @@ they were accepted under both `globalInferenceGateway` and every
 | `tlsInsecureSkipVerify` | none. It was already rejected by validation; use `spec.processor.asyncConfig.tls.insecureSkipVerify` only where unavoidable. |
 
 Inside `spec.processor.asyncConfig.tls`, every key (`secretName`, `caCertKey`,
-`certKey`, `keyKey`) must be non-empty when present: an explicit `""` is rejected
-rather than silently dropped from the rendered configuration.
+`certKey`, `keyKey`, `minVersion`) must be non-empty when present: an explicit
+`""` is rejected rather than silently dropped from the rendered configuration.
 
 `spec.processor.asyncConfig` is now required, as is at least one
 `spec.processor.modelGateways` entry with an `inferencePoolName`.
@@ -223,6 +223,63 @@ Any resource failing these checks is a synchronous one that must be drained and
 deleted instead of upgraded in place. Do not rely on admission to catch them:
 see [What the API server does with a removed field](#what-the-api-server-does-with-a-removed-field).
 
+### Outbound TLS compatibility is a breaking change
+
+This upgrade changes the effective outbound TLS minimum even when no `LLMBatchGateway` field is set:
+
+| Component | Previous operator release | Upgraded operator release 3.7GA and later |
+|---|---|---|
+| Batch Gateway outbound clients | TLS 1.2 minimum; no CRD override | TLS 1.3 minimum |
+| Async Processor outbound clients | TLS 1.2 minimum; no CRD override | TLS 1.3 minimum |
+
+Existing endpoints that worked because they negotiated TLS 1.2 starts to stop working after the upgrade if they do not also support TLS 1.3.
+Set the explicit TLS 1.2 compatibility fields below before upgrading.
+
+This table applies only to outbound client connections. The operator still
+injects the cluster APIServer TLS profile into `apiserver.tls.minVersion`, so
+the API server's inbound minimum continues to follow that profile.
+
+Before upgrading, read the `postgresql-url` key from the Secret named by `spec.secretRef`:
+
+```bash
+kubectl get secret <secret-name> -n <secret-namespace> -o jsonpath='{.data.postgresql-url}' | base64 -d
+```
+
+Use `spec.secretRef.namespace` when it is set; otherwise use the `LLMBatchGateway` namespace.
+
+If the URL omits `sslmode`, add an explicit mode before upgrading:
+
+- Use `sslmode=require`, `sslmode=verify-ca`, or `sslmode=verify-full` for a TLS database:
+
+```bash
+kubectl patch secret <secret-name> -n <secret-namespace> --type merge \
+  -p '{"stringData":{"postgresql-url":"postgresql://<user>:<password>@<host>:5432/<database>?sslmode=require"}}'
+```
+
+Use `?sslmode=...` when the URL has no query string; use `&sslmode=...` when it already has one.
+Replace the whole URL value, preserving the existing credentials and other parameters.
+
+- Use `sslmode=disable` only for an intentional local plaintext database.
+
+Omitted `sslmode`, `sslmode=prefer`, and `sslmode=allow` can fall back to plaintext and are rejected by the TLS 1.3 default.
+
+If an endpoint supports TLS 1.2 but not TLS 1.3, set both compatibility fields in the `LLMBatchGateway` CR:
+
+```yaml
+spec:
+  clientTLS:
+    minVersion: VersionTLS12
+  processor:
+    asyncConfig:
+      tls:
+        minVersion: VersionTLS12
+```
+
+`spec.clientTLS.minVersion` controls Batch Gateway's outbound PostgreSQL and queue-producer clients.
+It does not control clients connecting to the Batch Gateway API server, and it does not control the Async Processor.
+Use `spec.processor.asyncConfig.tls.minVersion` for Async Processor clients. These fields set a minimum only. TLS is enabled by `https://`, `rediss://`, and the
+PostgreSQL `sslmode` values above.
+
 ## Upgrade
 
 1. Drain and delete every synchronous `LLMBatchGateway` as described in
@@ -342,6 +399,9 @@ storage; batches that were in flight when you drained must be resubmitted.
 
 - Synchronous resources are drained and deleted before the upgrade; none is left
   running.
+- Batch Gateway and Async Processor endpoints that support only TLS 1.2 are
+  identified before upgrade, and either support TLS 1.3 or use the explicit
+  compatibility fields.
 - Re-deployed resources carry `asyncConfig` and model-to-pool mappings, and
   become Ready with an async-processor Deployment.
 - Manifests without `asyncConfig` are rejected at admission

@@ -70,6 +70,12 @@ type LLMBatchGatewaySpec struct {
 	// DBClient configures the shared Batch Gateway database client.
 	DBClient *DBClientSpec `json:"dbClient,omitempty"`
 
+	// ClientTLS configures the minimum TLS version for Batch Gateway's
+	// outbound clients to PostgreSQL and the selected Redis/Valkey or
+	// PostgreSQL async queue. It does not configure clients connecting to the
+	// Batch Gateway API server; use spec.tls for API-server TLS.
+	ClientTLS *ClientTLSSpec `json:"clientTLS,omitempty"`
+
 	// ExtraEndpoints adds deployment-specific inference paths to the standard
 	// OpenAI Batch API allowlist for both the API server and processor.
 	// The batch-gateway processes validate each path at startup.
@@ -139,6 +145,15 @@ type PostgreSQLPoolSpec struct {
 	// the async processor SQL transport pool under spec.processor.asyncConfig.sql.
 	// +kubebuilder:validation:Minimum=0
 	MaxConnections *int32 `json:"maxConnections,omitempty"`
+}
+
+// ClientTLSSpec configures TLS for clients created by Batch Gateway.
+type ClientTLSSpec struct {
+	// MinVersion is the minimum TLS version accepted by Batch Gateway clients.
+	// Use VersionTLS12 only when an endpoint supports TLS 1.2 but not TLS 1.3.
+	// +kubebuilder:validation:Enum=VersionTLS12;VersionTLS13
+	// +kubebuilder:default=VersionTLS13
+	MinVersion string `json:"minVersion,omitempty"`
 }
 
 // --- File Storage ---

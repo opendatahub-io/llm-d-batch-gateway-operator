@@ -359,6 +359,7 @@ func TestSpecToAsyncHelmValues_TLS(t *testing.T) {
 		CACertKey:          "ca.crt",
 		CertKey:            "tls.crt",
 		KeyKey:             "tls.key",
+		MinVersion:         "VersionTLS12",
 	}
 	vals := specToAsyncHelmValues(gw, testSecretName(gw), testImages())
 	ap := vals["ap"].(map[string]any)
@@ -374,6 +375,16 @@ func TestSpecToAsyncHelmValues_TLS(t *testing.T) {
 	}
 	if got := tls["keyKey"]; got != "tls.key" {
 		t.Errorf("tls.keyKey = %v, want tls.key", got)
+	}
+	if got := tls["minVersion"]; got != "1.2" {
+		t.Errorf("tls.minVersion = %v, want 1.2", got)
+	}
+
+	gw.Spec.Processor.AsyncConfig.TLS.MinVersion = "VersionTLS13"
+	vals = specToAsyncHelmValues(gw, testSecretName(gw), testImages())
+	tls = vals["ap"].(map[string]any)["tls"].(map[string]any)
+	if got := tls["minVersion"]; got != "1.3" {
+		t.Errorf("tls.minVersion = %v, want 1.3", got)
 	}
 }
 

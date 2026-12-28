@@ -40,6 +40,11 @@ func specToBatchHelmValues(gw *batchv1alpha1.LLMBatchGateway, secretName string,
 		"secretName": secretName,
 		"dbClient":   dbClient,
 	}
+	if gw.Spec.ClientTLS != nil && gw.Spec.ClientTLS.MinVersion != "" {
+		global["clientTLS"] = map[string]any{
+			"minVersion": gw.Spec.ClientTLS.MinVersion,
+		}
+	}
 	if gw.Spec.ExtraEndpoints != nil {
 		global["extraEndpoints"] = toInterfaceSlice(gw.Spec.ExtraEndpoints)
 	}
